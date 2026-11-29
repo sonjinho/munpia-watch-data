@@ -43,9 +43,9 @@ def ranking(session, path):
         num = link.select_one(".num")
         rank = int(num.get_text(strip=True)) if num else i
         ranks[rank] = int(match[1])
-    if not ranks or sorted(ranks) != list(range(1, max(ranks) + 1)):
+    if not ranks:
         raise ValueError("Incomplete ranking: " + path)
-    return [ranks[n] for n in sorted(ranks)]
+    return [ranks.get(n) for n in range(1, max(ranks) + 1)]
 
 
 def main():
@@ -64,7 +64,7 @@ def main():
         if not day["totals"]:
             counts = Counter()
             tagged = 0
-            ids = list(dict.fromkeys(free + paid[:100]))
+            ids = list(dict.fromkeys(n for n in free + paid[:100] if n is not None))
             for novel_id in ids:
                 time.sleep(2)
                 response = session.get(f"{SITE}/api/v1/pc/novel-detail/{novel_id}", timeout=30)
