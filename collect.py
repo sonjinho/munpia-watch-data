@@ -2,6 +2,7 @@
 import hashlib
 import json
 import re
+import sys
 import time
 from collections import Counter
 from datetime import datetime, timedelta, timezone
@@ -9,6 +10,8 @@ from pathlib import Path
 
 import httpx
 from bs4 import BeautifulSoup
+
+from conversion24 import poll, register
 
 KST = timezone(timedelta(hours=9))
 DAILY = Path("daily")
@@ -19,7 +22,7 @@ def write(path, value):
     path.write_bytes((json.dumps(value, ensure_ascii=False, separators=(",", ":")) + "\n").encode())
 
 
-def publish(updated, tag_stats):
+def publish(updated, tag_stats, results):
     cutoff = (updated.date() - timedelta(days=29)).isoformat()
     days = {}
     for path in sorted(DAILY.glob("????-??-??.json")):
@@ -28,7 +31,7 @@ def publish(updated, tag_stats):
         else:
             days[path.stem] = hashlib.sha256(path.read_bytes()).hexdigest()
     write(Path("manifest.json"), {"version": 1, "updated": updated.isoformat(),
-                                  "days": days, "tagStats": tag_stats})
+                                  "days": days, "tagStats": tag_stats, "conversions24": results})
 
 
 def ranking(session, path):
@@ -55,7 +58,18 @@ def main():
     path = DAILY / (now.date().isoformat() + ".json")
     day = json.loads(path.read_bytes()) if path.exists() else {"rankings": [], "totals": []}
     manifest = Path("manifest.json")
-    tags = json.loads(manifest.read_bytes())["tagStats"] if manifest.exists() else {"total": 0, "tags": {}}
+    index = json.loads(manifest.read_bytes()) if manifest.exists() else {}
+    tags = index.get("tagStats", {"total": 0, "tags": {}})
+    state_file = Path("conversion24-state.json")
+    state = json.loads(state_file.read_bytes()) if state_file.exists() else {"startedAt": stamp, "watch": {}, "results": {}}
+    with httpx.Client(follow_redirects=True) as session:
+        poll(session, state, SITE)
+    write(state_file, state)
+    if "--tick" in sys.argv and index and now - datetime.fromisoformat(index["updated"]) < timedelta(hours=4):
+        if index.get("conversions24") != state["results"]:
+            index["conversions24"] = state["results"]
+            write(manifest, index)
+        return
     with httpx.Client(follow_redirects=True) as session:
         free = ranking(session, "/best/today")
         time.sleep(2)
@@ -74,6 +88,7 @@ def main():
                 info = (response.json().get("result") or {}).get("novelInfo")
                 if not info:
                     continue
+                register(state, novel_id, info, time.time_ns() // 1_000_000)
                 day["totals"].append([stamp, novel_id, info["viewCount"], info["preferenceCount"]])
                 names = {t["title"] for t in info.get("tags") or [] if t.get("title")}
                 if names:
@@ -83,7 +98,8 @@ def main():
                 raise ValueError("No novel totals received")
             tags = {"total": tagged, "tags": dict(sorted(counts.items()))}
     write(path, day)
-    publish(now, tags)
+    write(state_file, state)
+    publish(now, tags, state["results"])
 
 
 if __name__ == "__main__":
