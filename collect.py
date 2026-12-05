@@ -11,7 +11,8 @@ from pathlib import Path
 import httpx
 from bs4 import BeautifulSoup
 
-from conversion24 import poll, register
+from conversion24 import millis, poll, register
+from tracking import accept_ranking, latest_needed, next_batch, record_detail, seed
 
 KST = timezone(timedelta(hours=9))
 DAILY = Path("daily")
@@ -65,41 +66,84 @@ def main():
     with httpx.Client(follow_redirects=True) as session:
         poll(session, state, SITE)
     write(state_file, state)
-    if "--tick" in sys.argv and index and now - datetime.fromisoformat(index["updated"]) < timedelta(hours=4):
-        if index.get("conversions24") != state["results"]:
-            index["conversions24"] = state["results"]
-            write(manifest, index)
-        return
+    registry = Path("tracking.json")
+    if registry.exists():
+        tracking = json.loads(registry.read_bytes())
+    else:
+        tracking = seed(snapshot for file in DAILY.glob("????-??-??.json")
+                        for snapshot in json.loads(file.read_bytes())["rankings"])
+    active = tracking["active"]
+    changed = False
     with httpx.Client(follow_redirects=True) as session:
-        free = ranking(session, "/best/today")
-        time.sleep(2)
-        paid = ranking(session, "/best/plsa.eachtoday")
-        day["rankings"].append({"ts": stamp, "free": free, "paid": paid})
-        if not day["totals"]:
-            counts = Counter()
-            tagged = 0
-            ids = list(dict.fromkeys(n for n in free + paid[:100] if n is not None))
-            for novel_id in ids:
+        if "--tick" not in sys.argv or stamp - tracking["lastRank"] >= 4 * 3600_000:
+            try:
+                free = ranking(session, "/best/today")
                 time.sleep(2)
-                response = session.get(f"{SITE}/api/v1/pc/novel-detail/{novel_id}", timeout=30)
-                if response.status_code in (403, 404):
-                    continue
+                paid = ranking(session, "/best/plsa.eachtoday")
+            except (httpx.HTTPError, ValueError) as exc:
+                if not tracking["lastRank"]:
+                    raise
+                print(f"Skipping incomplete ranking: {exc}")
+            else:
+                snapshot = {"ts": stamp, "free": free, "paid": paid}
+                day["rankings"].append(snapshot)
+                accept_ranking(tracking, snapshot)
+                changed = True
+        collected = {row[1] for row in day["totals"]}
+        next_day = int((now.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)).timestamp() * 1000)
+        # Leave room for the next time-sensitive conversion tick.
+        deadline = time.monotonic() + 5 * 60
+        for key in next_batch(active, stamp):
+            if time.monotonic() >= deadline or time.time_ns() // 1_000_000 >= next_day:
+                break
+            base = f"{SITE}/api/v1/pc/novel-detail/{key}"
+            record = active[key]
+            try:
+                time.sleep(2)
+                response = session.get(base, timeout=15)
                 response.raise_for_status()
-                info = (response.json().get("result") or {}).get("novelInfo")
-                if not info:
-                    continue
-                register(state, novel_id, info, time.time_ns() // 1_000_000)
-                day["totals"].append([stamp, novel_id, info["viewCount"], info["preferenceCount"]])
-                names = {t["title"] for t in info.get("tags") or [] if t.get("title")}
-                if names:
-                    counts.update(names)
-                    tagged += 1
-            if not day["totals"]:
-                raise ValueError("No novel totals received")
-            tags = {"total": tagged, "tags": dict(sorted(counts.items()))}
-    write(path, day)
+                info = response.json()["result"]["novelInfo"]
+                checked = time.time_ns() // 1_000_000
+                if latest_needed(record, checked):
+                    time.sleep(2)
+                    response = session.get(base + "/chapters", params={"page": 1, "size": 1}, timeout=15)
+                    response.raise_for_status()
+                    chapters = response.json()["result"]["list"]
+                    release = millis(chapters[0]["createdAt"]) if chapters else None
+                    if release is None:
+                        record["due"] = next_day
+                        continue
+                else:
+                    release = record["release"]
+                views, preferences = info["viewCount"], info["preferenceCount"]
+                names = sorted({t["title"] for t in info.get("tags") or [] if t.get("title")})
+                # Record one observation on admission or re-entry, even for a dormant novel.
+                admission = "release" not in record
+                keep = record_detail(tracking, key, release, checked, next_day, names)
+                if keep:
+                    register(state, int(key), info, checked)
+                else:
+                    state["watch"].pop(key, None)
+                if (keep or admission) and int(key) not in collected and checked < next_day:
+                    day["totals"].append([checked, int(key), views, preferences])
+                    collected.add(int(key))
+                    changed = True
+            except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+                print(f"Skipped detail {key}: {exc}")
+                record["due"] = time.time_ns() // 1_000_000 + 3600_000
+                if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in (403, 404):
+                    record["due"] = max(record["due"], next_day)
+    write(registry, tracking)
     write(state_file, state)
-    publish(now, tags, state["results"])
+    if changed:
+        write(path, day)
+        counts = Counter(tag for record in active.values() for tag in record.get("tags", []))
+        if counts:
+            tags = {"total": sum(bool(record.get("tags")) for record in active.values()), "tags": dict(sorted(counts.items()))}
+        publish(now, tags, state["results"])
+    elif index.get("conversions24") != state["results"] and index:
+        index["conversions24"] = state["results"]
+        write(manifest, index)
 
 
 if __name__ == "__main__":
