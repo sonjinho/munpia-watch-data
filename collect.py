@@ -12,7 +12,7 @@ import httpx
 from bs4 import BeautifulSoup
 
 from conversion24 import millis, poll, register
-from tracking import accept_ranking, latest_needed, next_batch, record_detail, seed
+from tracking import accept_ranking, latest_needed, next_batch, record_detail, seed, stop_paid_details
 
 KST = timezone(timedelta(hours=9))
 DAILY = Path("daily")
@@ -72,6 +72,8 @@ def main():
     else:
         tracking = seed(snapshot for file in DAILY.glob("????-??-??.json")
                         for snapshot in json.loads(file.read_bytes())["rankings"])
+    for key in state["results"]:
+        stop_paid_details(tracking, key)
     active = tracking["active"]
     changed = False
     with httpx.Client(follow_redirects=True) as session:
@@ -104,6 +106,10 @@ def main():
                 response.raise_for_status()
                 info = response.json()["result"]["novelInfo"]
                 checked = time.time_ns() // 1_000_000
+                if info.get("paidSerial") is True:
+                    # A pending 24-hour sample is owned by poll(); daily totals can stop now.
+                    stop_paid_details(tracking, key)
+                    continue
                 if latest_needed(record, checked):
                     time.sleep(2)
                     response = session.get(base + "/chapters", params={"page": 1, "size": 1}, timeout=15)

@@ -22,7 +22,7 @@ def seed(snapshots):
 
 def accept_ranking(tracking, snapshot):
     current = ranked_ids(snapshot)
-    for key in current.difference(tracking["ranked"]):
+    for key in current.difference(tracking["ranked"], tracking.get("paid", {})):
         tracking["active"].setdefault(key, {})
     tracking["ranked"] = sorted(current)
     tracking["lastRank"] = snapshot["ts"]
@@ -44,3 +44,8 @@ def record_detail(tracking, key, release, now, next_day, names):
         return False
     tracking["active"][key] = {"release": release, "due": min(next_day, release + INACTIVE), "tags": names}
     return True
+
+
+def stop_paid_details(tracking, key):
+    tracking["active"].pop(key, None)
+    tracking.setdefault("paid", {})[key] = True

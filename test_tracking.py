@@ -1,5 +1,5 @@
 import unittest
-from tracking import INACTIVE, accept_ranking, latest_needed, next_batch, record_detail, seed
+from tracking import INACTIVE, accept_ranking, latest_needed, next_batch, record_detail, seed, stop_paid_details
 
 NOW = 1800000000000
 
@@ -32,3 +32,11 @@ class TrackingTest(unittest.TestCase):
         accept_ranking(tracker, ranking(5, [], []))
         self.assertEqual(next_batch(tracker["active"], NOW), [])
         self.assertEqual(next_batch(tracker["active"], NOW + 10), ["1"])
+
+    def test_returning_paid_novel_still_ranks_without_detail_requests(self):
+        tracker = seed([ranking(1, [1], [])])
+        stop_paid_details(tracker, "1")
+        accept_ranking(tracker, ranking(2, [], []))
+        accept_ranking(tracker, ranking(3, [], [1]))
+        self.assertEqual(tracker["ranked"], ["1"])
+        self.assertEqual(next_batch(tracker["active"], NOW), [])

@@ -8,6 +8,7 @@ KST = timezone(timedelta(hours=9))
 MINUTE = 60_000
 DAY = 24 * 60 * MINUTE
 WINDOW = 15 * MINUTE
+TRACK_LIMIT = 25 * 60 * MINUTE
 
 
 def millis(value):
@@ -43,6 +44,8 @@ def sample(row, now):
 def observe(state, key, rows, now):
     watch = state["watch"][key]
     switch = watch["switchAt"]
+    if now >= switch + TRACK_LIMIT:
+        return
     if switch - 30 * MINUTE <= now < switch:
         latest = max(rows, key=lambda row: row["num"], default=None)
         free = sample(latest, now)
@@ -74,7 +77,7 @@ def poll(session, state, site):
         now = time.time_ns() // 1_000_000
         switch = watch["switchAt"]
         due = watch.get("due")
-        if ((now >= switch and "free" not in watch) or (due and now > due) or now > switch + 3 * DAY):
+        if ((now >= switch and "free" not in watch) or (due and now > due) or now >= switch + TRACK_LIMIT):
             del state["watch"][key]
             continue
         if now < switch - 30 * MINUTE or (due and now < due - WINDOW):
@@ -93,6 +96,8 @@ def poll(session, state, site):
             if info.get("paidSerial") is not (now >= switch):
                 continue
             time.sleep(1.2)
+            if time.time_ns() // 1_000_000 >= switch + TRACK_LIMIT:
+                continue
             response = session.get(base + "/chapters", params={"page": 1, "size": 100}, timeout=15)
             response.raise_for_status()
             observe(state, key, response.json()["result"]["list"], time.time_ns() // 1_000_000)

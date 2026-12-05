@@ -1,7 +1,8 @@
 import unittest
+from unittest.mock import Mock, patch
 from datetime import datetime, timezone
 
-from conversion24 import DAY, MINUTE, observe, register
+from conversion24 import DAY, MINUTE, observe, poll, register
 
 
 def stamp(ms):
@@ -30,3 +31,13 @@ class MeasurementTest(unittest.TestCase):
         record = state["results"]["1"]
         self.assertEqual((record["free"]["count"], record["paid"]["count"]), (2000, 300))
         self.assertEqual(record["paid"]["at"], switch + DAY - MINUTE)
+
+    def test_25_hour_cutoff_sends_no_request_and_preserves_result(self):
+        switch = 1800000000000
+        state = {"watch": {"1": {"switchAt": switch, "free": {"n": 44}}}, "results": {"1": {"version": 1}}}
+        session = Mock()
+        with patch("conversion24.time.time_ns", return_value=(switch + 25 * 60 * MINUTE) * 1_000_000):
+            poll(session, state, "https://example.invalid")
+        session.get.assert_not_called()
+        self.assertEqual(state["watch"], {})
+        self.assertEqual(state["results"]["1"], {"version": 1})
