@@ -35,7 +35,7 @@ def sample(row, now):
         return None
     published = millis(row.get("createdAt"))
     count = row.get("viewCount")
-    if (published is None or not DAY - WINDOW <= now - published <= DAY or
+    if (published is None or now < published or
             type(count) is not int or count < 0 or type(row.get("num")) is not int or not row.get("id")):
         return None
     return {"n": row["num"], "id": row["id"], "published": published, "at": now, "count": count}
@@ -66,7 +66,7 @@ def observe(state, key, rows, now):
         return
     watch["due"] = published + DAY
     paid = sample(first, now)
-    if paid:
+    if paid and published + DAY - WINDOW <= now <= published + DAY:
         # Keep the latest in-window observation. A later poll can never overwrite it with a late count.
         state["results"][key] = {"version": 1, "startedAt": state["startedAt"], "switchAt": switch,
                                  "free": free, "paid": paid}

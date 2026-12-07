@@ -17,8 +17,8 @@ class MeasurementTest(unittest.TestCase):
         register(state, 1, info, switch + 1)
         self.assertFalse(state["watch"])
         register(state, 1, info, switch - MINUTE)
-        free = {"id": 170, "num": 44, "createdAt": stamp(switch - DAY), "free": True, "viewCount": 2000}
-        observe(state, "1", [free], switch - 16 * MINUTE)
+        free = {"id": 170, "num": 44, "createdAt": stamp(switch - DAY + 20 * MINUTE), "free": True, "viewCount": 2000}
+        observe(state, "1", [free], switch - 31 * MINUTE)
         self.assertNotIn("free", state["watch"]["1"])
         observe(state, "1", [free], switch - MINUTE)
         paid = {"id": 180, "num": 45, "createdAt": stamp(switch), "free": False, "viewCount": 300}
