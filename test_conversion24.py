@@ -27,7 +27,8 @@ class MeasurementTest(unittest.TestCase):
         observe(state, "1", [paid, marked], switch + DAY + 1)
         self.assertFalse(state["results"])
         observe(state, "1", [paid, marked], switch + DAY - MINUTE)
-        observe(state, "1", [dict(paid, viewCount=9999), marked], switch + DAY + 1)
+        self.assertNotIn("1", state["watch"])
+        observe(state, "1", [dict(paid, viewCount=9999), marked], switch + DAY)
         record = state["results"]["1"]
         self.assertEqual((record["free"]["count"], record["paid"]["count"]), (2000, 300))
         self.assertEqual(record["paid"]["at"], switch + DAY - MINUTE)

@@ -42,6 +42,8 @@ def sample(row, now):
 
 
 def observe(state, key, rows, now):
+    if key in state["results"]:
+        return
     watch = state["watch"][key]
     switch = watch["switchAt"]
     if now >= switch + TRACK_LIMIT:
@@ -67,9 +69,9 @@ def observe(state, key, rows, now):
     watch["due"] = published + DAY
     paid = sample(first, now)
     if paid and published + DAY - WINDOW <= now <= published + DAY:
-        # Keep the latest in-window observation. A later poll can never overwrite it with a late count.
         state["results"][key] = {"version": 1, "startedAt": state["startedAt"], "switchAt": switch,
                                  "free": free, "paid": paid}
+        del state["watch"][key]
 
 
 def poll(session, state, site):
@@ -77,7 +79,7 @@ def poll(session, state, site):
         now = time.time_ns() // 1_000_000
         switch = watch["switchAt"]
         due = watch.get("due")
-        if ((now >= switch and "free" not in watch) or (due and now > due) or now >= switch + TRACK_LIMIT):
+        if (key in state["results"] or (now >= switch and "free" not in watch) or (due and now > due) or now >= switch + TRACK_LIMIT):
             del state["watch"][key]
             continue
         if now < switch - 30 * MINUTE or (due and now < due - WINDOW):
